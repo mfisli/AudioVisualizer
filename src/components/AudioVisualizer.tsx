@@ -1,5 +1,21 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { AMPLITUDE_MULTIPLIER, WAVE_PERIOD, SMOOTHING_WINDOW } from '../constants';
+import { AMPLITUDE_MULTIPLIER, WAVE_PERIOD, SMOOTHING_WINDOW, TRAIL_FADE, MIC_GAIN } from '../constants';
+
+type Settings = {
+  amplitude: number;
+  wavePeriod: number;
+  smoothingWindow: number;
+  trailFade: number;
+  micGain: number;
+};
+
+const defaultSettings: Settings = {
+  amplitude: AMPLITUDE_MULTIPLIER,
+  wavePeriod: WAVE_PERIOD,
+  smoothingWindow: SMOOTHING_WINDOW,
+  trailFade: TRAIL_FADE,
+  micGain: MIC_GAIN,
+};
 
 const AudioVisualizer: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -12,6 +28,18 @@ const AudioVisualizer: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideTimeoutRef = useRef<number>(0);
+
+  const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const settingsRef = useRef<Settings>(defaultSettings);
+
+  const updateSetting = (key: keyof Settings, delta: number, min: number, max: number, decimals: number) => {
+    setSettings(prev => {
+      const next = parseFloat(Math.min(max, Math.max(min, prev[key] + delta)).toFixed(decimals));
+      const updated = { ...prev, [key]: next };
+      settingsRef.current = updated;
+      return updated;
+    });
+  };
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -26,8 +54,10 @@ const AudioVisualizer: React.FC = () => {
     
     const render = () => {
       analyser.getByteTimeDomainData(dataArray);
-      
-      ctx.fillStyle = '#000000';
+
+      const { amplitude, wavePeriod, smoothingWindow, trailFade, micGain } = settingsRef.current;
+
+      ctx.fillStyle = `rgba(0, 0, 0, ${trailFade})`;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       
       // Draw sine wave
@@ -36,7 +66,6 @@ const AudioVisualizer: React.FC = () => {
       ctx.beginPath();
       
       // Smooth the data by averaging neighboring samples
-      const smoothingWindow = SMOOTHING_WINDOW;
       const smoothedData: number[] = [];
       for (let i = 0; i < bufferLength; i++) {
         let sum = 0;
@@ -52,7 +81,7 @@ const AudioVisualizer: React.FC = () => {
       }
       
       // Downsample for smoother curves
-      const step = WAVE_PERIOD;
+      const step = Math.max(1, wavePeriod);
       const sliceWidth = canvas.width / (bufferLength / step);
       
       // Build array of points from smoothed data
@@ -60,7 +89,7 @@ const AudioVisualizer: React.FC = () => {
       const centerY = canvas.height / 2;
       for (let i = 0; i < bufferLength; i += step) {
         const v = smoothedData[i] / 128.0;
-        const deviation = (v - 1) * centerY * AMPLITUDE_MULTIPLIER;
+        const deviation = (v - 1) * micGain * centerY * amplitude;
         const y = centerY + deviation;
         points.push({ x: (i / step) * sliceWidth, y });
       }
@@ -185,13 +214,37 @@ const AudioVisualizer: React.FC = () => {
       <div className={`controls ${controlsVisible ? 'visible' : 'hidden'}`}>
         {!isListening ? (
           <button onClick={startListening} className="btn start">
-            Start Listening
+            Start
           </button>
         ) : (
           <button onClick={stopListening} className="btn stop">
             Stop
           </button>
         )}
+        <div className="settings-form">
+          {([
+            { label: 'Amplitude', key: 'amplitude' as keyof Settings, step: 0.5, min: 0.5, max: 10, decimals: 1 },
+            { label: 'Wave Period', key: 'wavePeriod' as keyof Settings, step: 4, min: 4, max: 64, decimals: 0 },
+            { label: 'Smoothing', key: 'smoothingWindow' as keyof Settings, step: 4, min: 0, max: 64, decimals: 0 },
+            { label: 'Trail Fade', key: 'trailFade' as keyof Settings, step: 0.05, min: 0.01, max: 1, decimals: 2 },
+            { label: 'Mic Gain', key: 'micGain' as keyof Settings, step: 0.5, min: 0.5, max: 10, decimals: 1 },
+          ]).map(({ label, key, step, min, max, decimals }) => (
+            <div key={key} className="setting-row">
+              <span className="setting-label">{label}</span>
+              <div className="setting-control">
+                <button className="setting-btn" onClick={() => updateSetting(key, -step, min, max, decimals)}>−</button>
+                <span className="setting-value">{settings[key]}</span>
+                <button className="setting-btn" onClick={() => updateSetting(key, step, min, max, decimals)}>+</button>
+              </div>
+            </div>
+          ))}
+          <div className="setting-reset">
+            <button className="setting-reset-btn" onClick={() => {
+              settingsRef.current = defaultSettings;
+              setSettings(defaultSettings);
+            }}>Reset to defaults</button>
+          </div>
+        </div>
       </div>
     </div>
   );
